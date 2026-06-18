@@ -23,3 +23,6 @@
     File tree for the chuds that use it
     Searching files by their contents
 
+# Highlighting
+    Native tree sitter support
+    Native LSP support

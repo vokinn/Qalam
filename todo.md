@@ -1,0 +1,20 @@
+
+# Rendering
+    Winit for cross platform windowing
+    Wgpu for graphics
+
+# UI
+    Customizable ui layout
+    Should work well with modding
+
+# Vim
+    Add full native vim support
+
+# Configuring
+    Lua modding support
+    Rust modding support?
+
+# Remote access
+    Support for remote server
+    Built in WSL and ssh support
+

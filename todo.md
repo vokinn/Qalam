@@ -18,3 +18,8 @@
     Support for remote server
     Built in WSL and ssh support
 
+# File searching
+    File picker
+    File tree for the chuds that use it
+    Searching files by their contents
+

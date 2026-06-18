@@ -5,3 +5,7 @@ version = 4
 [[package]]
 name = "Qalam"
 version = "0.1.0"
+
+[[package]]
+name = "buffer"
+version = "0.1.0"

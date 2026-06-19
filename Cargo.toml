@@ -1,17 +1,20 @@
-[package]
-name = "Qalam"
-version = "0.1.0"
-edition = "2024"
-
 [workspace]
 members = [
   "crates/app",
   "crates/buffer",
-  "crates/render"
+  "crates/render",
 ]
+resolver = "3"
 
-[dependencies]
+[workspace.package]
+edition = "2024"
+
+[workspace.dependencies]
 anyhow = "1.0.102"
 env_logger = "0.11.10"
+pollster = "0.4.0"
 wgpu = "29.0.3"
 winit = "0.30.13"
+
+render = { path = "crates/render" }
+buffer = { path = "crates/buffer" }

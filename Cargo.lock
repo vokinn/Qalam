@@ -3,16 +3,6 @@
 version = 4
 
 [[package]]
-name = "Qalam"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "env_logger",
- "wgpu",
- "winit",
-]
-
-[[package]]
 name = "ab_glyph"
 version = "0.2.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -149,6 +139,12 @@ checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 [[package]]
 name = "app"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "buffer",
+ "env_logger",
+ "render",
+]
 
 [[package]]
 name = "arrayref"
@@ -1393,6 +1389,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "pollster"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f3a9f18d041e6d0e102a0a46750538147e5e8992d3b4873aaafee2520b00ce3"
+
+[[package]]
 name = "portable-atomic"
 version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1544,6 +1546,12 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 [[package]]
 name = "render"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "pollster",
+ "wgpu",
+ "winit",
+]
 
 [[package]]
 name = "renderdoc-sys"

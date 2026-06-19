@@ -1,6 +1,10 @@
 [package]
 name = "render"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 
 [dependencies]
+anyhow = { workspace = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+pollster = { workspace = true }

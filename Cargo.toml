@@ -4,9 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["crates/app",
-	"crates/buffer"
-, "crates/render"]
+members = [
+  "crates/app",
+  "crates/buffer",
+  "crates/render"
+]
 
 [dependencies]
 anyhow = "1.0.102"

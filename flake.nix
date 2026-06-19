@@ -47,8 +47,7 @@
           pkgs.wgsl-analyzer
 
           toolchain
-          runtimeLibs
-        ];
+        ] ++ runtimeLibs;
 
         RUST_SRC_PATH = "${toolchain}/lib/rustlib/src/rust/src";
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;

@@ -9,3 +9,5 @@ members = ["crates/app",
 , "crates/render"]
 
 [dependencies]
+wgpu = "29.0.3"
+winit = "0.30.13"

@@ -9,5 +9,7 @@ members = ["crates/app",
 , "crates/render"]
 
 [dependencies]
+anyhow = "1.0.102"
+env_logger = "0.11.10"
 wgpu = "29.0.3"
 winit = "0.30.13"

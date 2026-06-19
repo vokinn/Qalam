@@ -6,5 +6,8 @@ edition.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 env_logger = { workspace = true }
+log = { workspace = true }
+winit = { workspace = true }
+wgpu = { workspace = true }
+pollster = { workspace = true }
 render = { workspace = true }
-buffer = { workspace = true }

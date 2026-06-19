@@ -27,15 +27,31 @@
         "clippy"
         "miri"
       ];
+
+      runtimeLibs = with pkgs; [
+        wayland
+        libxkbcommon
+        vulkan-loader
+        libGL
+
+        # x11 fallback
+        libXcursor
+        libXi
+        libXrandr
+      ];
     in
     {
       devShells.${system}.default = pkgs.mkShell {
         packages = [
           pkgs.cargo
+          pkgs.wgsl-analyzer
+
           toolchain
+          runtimeLibs
         ];
 
         RUST_SRC_PATH = "${toolchain}/lib/rustlib/src/rust/src";
+        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
       };
     };
 }

@@ -15,6 +15,7 @@ env_logger = "0.11.10"
 pollster = "0.4.0"
 wgpu = "29.0.3"
 winit = "0.30.13"
+log = "0.4.32"
 
 render = { path = "crates/render" }
 buffer = { path = "crates/buffer" }

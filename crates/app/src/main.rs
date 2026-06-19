@@ -148,8 +148,11 @@ impl ApplicationHandler for App {
             return;
         }
 
+        let window_attributes = Window::default_attributes()
+            .with_title("Qalam");
+
         let state = event_loop
-            .create_window(Window::default_attributes())
+            .create_window(window_attributes)
             .map_err(anyhow::Error::from)
             .and_then(|window| pollster::block_on(State::new(Arc::new(window))));
 

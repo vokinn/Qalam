@@ -1,12 +1,31 @@
 use wgpu::util::DeviceExt;
 use zerocopy::{FromZeros, Immutable, IntoBytes};
 
+const QUAD_VERTICES: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
+const QUAD_INDICES: [u16; 6] = [0, 1, 2, 2, 1, 3];
+
 #[repr(C)]
 #[derive(Clone, Copy, IntoBytes, FromZeros, Immutable)]
 struct RectInstance {
     pos: [f32; 2],  // top left
     size: [f32; 2], // width, height
     color: [f32; 4],
+}
+
+impl RectInstance {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
+        1 => Float32x2, // instance_pos
+        2 => Float32x2, // instance_size
+        3 => Float32x4, // instance_color
+    ];
+
+    fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::ATTRIBUTES,
+        }
+    }
 }
 
 #[repr(C)]
@@ -78,29 +97,7 @@ impl Renderer {
             }],
         };
 
-        let instance_layout = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<RectInstance>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &[
-                wgpu::VertexAttribute {
-                    offset: 0,
-                    shader_location: 1, // @location(1) instance_pos: vec2<f32>
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                wgpu::VertexAttribute {
-                    offset: std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
-                    shader_location: 2, // @location(2) instance_size: vec2<f32>
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                wgpu::VertexAttribute {
-                    offset: std::mem::size_of::<[f32; 4]>() as wgpu::BufferAddress,
-                    shader_location: 3, // @location(3) instance_color: vec4<f32>
-                    format: wgpu::VertexFormat::Float32x4,
-                },
-            ],
-        };
-
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render_pipeline_layout"),
             bind_group_layouts: &[Some(&globals_layout)],
             immediate_size: 0,
@@ -108,11 +105,11 @@ impl Renderer {
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("render_pipeline"),
-            layout: Some(&layout),
+            layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[quad_vertex_layout, instance_layout],
+                buffers: &[quad_vertex_layout, RectInstance::desc()],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
 
@@ -132,9 +129,7 @@ impl Renderer {
                 strip_index_format: None,
                 front_face: wgpu::FrontFace::Ccw,
                 cull_mode: None,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                unclipped_depth: false,
-                conservative: false,
+                ..Default::default()
             },
 
             depth_stencil: None,
@@ -147,17 +142,15 @@ impl Renderer {
             cache: None,
         });
 
-        let quad_vertices: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
         let quad_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("quad_vertex_buffer"),
-            contents: quad_vertices.as_bytes(),
+            contents: QUAD_VERTICES.as_bytes(),
             usage: wgpu::BufferUsages::VERTEX,
         });
 
-        let quad_indices: [u16; 6] = [0, 1, 2, 2, 1, 3];
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("quad_index_buffer"),
-            contents: quad_indices.as_bytes(),
+            contents: QUAD_INDICES.as_bytes(),
             usage: wgpu::BufferUsages::INDEX,
         });
 

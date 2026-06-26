@@ -71,7 +71,7 @@ impl State {
         };
         surface.configure(&device, &config);
 
-        let renderer = Renderer::new(&device, config.format);
+        let renderer = Renderer::new(&device, config.format, size.width, size.height);
 
         Ok(Self {
             window,
@@ -87,9 +87,11 @@ impl State {
         if width == 0 || height == 0 {
             return;
         }
+
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
+        self.renderer.resize(&self.queue, width, height);
     }
 
     pub fn render(&mut self) -> anyhow::Result<()> {

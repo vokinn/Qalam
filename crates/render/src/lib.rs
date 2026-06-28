@@ -1,38 +1,25 @@
+mod atlas;
+mod font;
+mod instance;
+
 use wgpu::util::DeviceExt;
-use zerocopy::{FromZeros, Immutable, IntoBytes};
+use zerocopy::IntoBytes;
 
-const QUAD_VERTICES: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
-const QUAD_INDICES: [u16; 6] = [0, 1, 2, 2, 1, 3];
+use crate::{
+    atlas::{AtlasError, GlyphAtlas},
+    font::{FontdueRasterizer, GlyphRasterizer},
+    instance::{Globals, QUAD_INDICES, QUAD_VERTICES, RectInstance},
+};
 
-#[repr(C)]
-#[derive(Clone, Copy, IntoBytes, FromZeros, Immutable)]
-struct RectInstance {
-    pos: [f32; 2],  // top left
-    size: [f32; 2], // width, height
-    color: [f32; 4],
-}
+const MAX_GLYPHS: u64 = 4096;
 
-impl RectInstance {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
-        1 => Float32x2, // instance_pos
-        2 => Float32x2, // instance_size
-        3 => Float32x4, // instance_color
-    ];
+#[derive(thiserror::Error, Debug)]
+pub enum RenderError {
+    #[error(transparent)]
+    Atlas(#[from] AtlasError),
 
-    fn desc() -> wgpu::VertexBufferLayout<'static> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &Self::ATTRIBUTES,
-        }
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, IntoBytes, FromZeros, Immutable)]
-struct Globals {
-    viewport: [f32; 2],
-    padding: [f32; 2],
+    #[error("text needs {needed} glyphs but capacity is {}", MAX_GLYPHS)]
+    TooManyGlyphs { needed: usize },
 }
 
 pub struct Renderer {
@@ -40,20 +27,21 @@ pub struct Renderer {
     quad_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
+    instance_count: u32,
     globals_buffer: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
+    atlas: GlyphAtlas,
+    atlas_bind_group: wgpu::BindGroup,
+    raster: FontdueRasterizer,
 }
 
 impl Renderer {
-    pub fn new(
+    fn build_globals(
         device: &wgpu::Device,
-        format: wgpu::TextureFormat,
         width: u32,
         height: u32,
-    ) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
-
-        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    ) -> (wgpu::Buffer, wgpu::BindGroupLayout, wgpu::BindGroup) {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals_bind_group_layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -72,20 +60,31 @@ impl Renderer {
             padding: [0.0, 0.0],
         };
 
-        let globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("globals_uniform_buffer"),
             contents: initial_globals.as_bytes(),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
-        let globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("globals_bind_group"),
-            layout: &globals_layout,
+            layout: &layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: globals_buffer.as_entire_binding(),
+                resource: buffer.as_entire_binding(),
             }],
         });
+
+        (buffer, layout, bind_group)
+    }
+
+    fn build_pipeline(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        globals_layout: &wgpu::BindGroupLayout,
+        atlas_layout: &wgpu::BindGroupLayout,
+    ) -> wgpu::RenderPipeline {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
 
         let quad_vertex_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
@@ -99,11 +98,11 @@ impl Renderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render_pipeline_layout"),
-            bind_group_layouts: &[Some(&globals_layout)],
+            bind_group_layouts: &[Some(globals_layout), Some(atlas_layout)],
             immediate_size: 0,
         });
 
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("render_pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -118,7 +117,7 @@ impl Renderer {
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState::REPLACE),
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -140,8 +139,10 @@ impl Renderer {
             },
             multiview_mask: None,
             cache: None,
-        });
+        })
+    }
 
+    fn build_quad_buffers(device: &wgpu::Device) -> (wgpu::Buffer, wgpu::Buffer) {
         let quad_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("quad_vertex_buffer"),
             contents: QUAD_VERTICES.as_bytes(),
@@ -154,26 +155,109 @@ impl Renderer {
             usage: wgpu::BufferUsages::INDEX,
         });
 
-        let single_instance = RectInstance {
-            pos: [100.0, 100.0],
-            size: [50.0, 80.0],
-            color: [0.9, 0.3, 0.2, 1.0],
-        };
+        (quad_buffer, index_buffer)
+    }
 
-        let instance_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    fn build_instance_buffer(device: &wgpu::Device) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("instance_buffer"),
-            contents: single_instance.as_bytes(),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+            size: MAX_GLYPHS * std::mem::size_of::<RectInstance>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
 
-        Self {
+    pub fn set_text(
+        &mut self,
+        queue: &wgpu::Queue,
+        text: &str,
+        origin: [f32; 2],
+        px: f32,
+    ) -> Result<(), RenderError> {
+        let instances = self.layout(queue, text, origin, px)?;
+        if instances.len() as u64 > MAX_GLYPHS {
+            return Err(RenderError::TooManyGlyphs {
+                needed: instances.len(),
+            });
+        }
+
+        self.instance_count = instances.len() as u32;
+        if !instances.is_empty() {
+            queue.write_buffer(&self.instance_buffer, 0, instances.as_bytes());
+        }
+
+        Ok(())
+    }
+
+    fn layout(
+        &mut self,
+        queue: &wgpu::Queue,
+        text: &str,
+        origin: [f32; 2],
+        px: f32,
+    ) -> Result<Vec<RectInstance>, RenderError> {
+        let baseline_y = origin[1] + self.raster.ascent(px);
+        let mut cursor_x = origin[0];
+        let mut instances = Vec::new();
+
+        for ch in text.chars() {
+            let glyph = self.atlas.glyph(queue, &self.raster, ch, px)?;
+
+            if glyph.size[0] > 0.0 && glyph.size[1] > 0.0 {
+                instances.push(RectInstance {
+                    pos: [cursor_x + glyph.bearing[0], baseline_y - glyph.bearing[1]],
+                    size: glyph.size,
+                    uv: glyph.uv,
+                    color: [0.9, 0.9, 0.9, 1.0],
+                });
+            }
+
+            cursor_x += glyph.advance;
+        }
+
+        Ok(instances)
+    }
+
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, RenderError> {
+        let (globals_buffer, globals_layout, globals_bind_group) =
+            Self::build_globals(device, width, height);
+
+        let atlas = GlyphAtlas::new(device);
+        let atlas_layout = GlyphAtlas::bind_group_layout(device);
+        let atlas_bind_group = atlas.bind_group(device, &atlas_layout);
+
+        let pipeline = Self::build_pipeline(device, format, &globals_layout, &atlas_layout);
+        let (quad_buffer, index_buffer) = Self::build_quad_buffers(device);
+        let instance_buffer = Self::build_instance_buffer(device);
+
+        let raster = FontdueRasterizer::new(include_bytes!(
+            "../assets/JetBrainsMonoNerdFont-Regular.ttf"
+        ));
+
+        let mut renderer = Self {
+            globals_buffer,
+            globals_bind_group,
+
             pipeline,
+
             quad_buffer,
             index_buffer,
             instance_buffer,
-            globals_buffer,
-            globals_bind_group,
-        }
+
+            instance_count: 0,
+            atlas,
+            atlas_bind_group,
+            raster,
+        };
+
+        renderer.set_text(queue, "Qalam test 123", [100.0, 100.0], 64.0)?;
+        Ok(renderer)
     }
 
     pub fn resize(&self, queue: &wgpu::Queue, width: u32, height: u32) {
@@ -194,9 +278,10 @@ impl Renderer {
                 depth_slice: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.1,
-                        g: 0.2,
-                        b: 0.3,
+                        // my terminal background color
+                        r: 0.012286,
+                        g: 0.014438,
+                        b: 0.015203,
                         a: 1.0,
                     }),
                     store: wgpu::StoreOp::Store,
@@ -211,11 +296,12 @@ impl Renderer {
 
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.globals_bind_group, &[]);
+        pass.set_bind_group(1, &self.atlas_bind_group, &[]);
 
         pass.set_vertex_buffer(0, self.quad_buffer.slice(..));
         pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
 
         pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-        pass.draw_indexed(0..6, 0, 0..1);
+        pass.draw_indexed(0..6, 0, 0..self.instance_count);
     }
 }

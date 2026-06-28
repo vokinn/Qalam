@@ -71,7 +71,7 @@ impl State {
         };
         surface.configure(&device, &config);
 
-        let renderer = Renderer::new(&device, config.format, size.width, size.height);
+        let renderer = Renderer::new(&device, &queue, config.format, size.width, size.height)?;
 
         Ok(Self {
             window,

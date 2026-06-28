@@ -1,4 +1,5 @@
 mod atlas;
+mod buffer;
 mod font;
 mod instance;
 
@@ -7,32 +8,35 @@ use zerocopy::IntoBytes;
 
 use crate::{
     atlas::{AtlasError, GlyphAtlas},
+    buffer::Buffer,
     font::{FontdueRasterizer, GlyphRasterizer},
     instance::{Globals, QUAD_INDICES, QUAD_VERTICES, RectInstance},
 };
 
-const MAX_GLYPHS: u64 = 4096;
+const MARGIN_X: f32 = 8.0;
 
 #[derive(thiserror::Error, Debug)]
 pub enum RenderError {
     #[error(transparent)]
     Atlas(#[from] AtlasError),
-
-    #[error("text needs {needed} glyphs but capacity is {}", MAX_GLYPHS)]
-    TooManyGlyphs { needed: usize },
 }
 
 pub struct Renderer {
+    viewport: [f32; 2],
     pipeline: wgpu::RenderPipeline,
     quad_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
-    instance_buffer: wgpu::Buffer,
-    instance_count: u32,
+
     globals_buffer: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
+
     atlas: GlyphAtlas,
     atlas_bind_group: wgpu::BindGroup,
+
+    instances: Vec<RectInstance>,
+    instance_buffer: Buffer<RectInstance>,
     raster: FontdueRasterizer,
+    font_px: f32,
 }
 
 impl Renderer {
@@ -158,66 +162,6 @@ impl Renderer {
         (quad_buffer, index_buffer)
     }
 
-    fn build_instance_buffer(device: &wgpu::Device) -> wgpu::Buffer {
-        device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("instance_buffer"),
-            size: MAX_GLYPHS * std::mem::size_of::<RectInstance>() as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        })
-    }
-
-    pub fn set_text(
-        &mut self,
-        queue: &wgpu::Queue,
-        text: &str,
-        origin: [f32; 2],
-        px: f32,
-    ) -> Result<(), RenderError> {
-        let instances = self.layout(queue, text, origin, px)?;
-        if instances.len() as u64 > MAX_GLYPHS {
-            return Err(RenderError::TooManyGlyphs {
-                needed: instances.len(),
-            });
-        }
-
-        self.instance_count = instances.len() as u32;
-        if !instances.is_empty() {
-            queue.write_buffer(&self.instance_buffer, 0, instances.as_bytes());
-        }
-
-        Ok(())
-    }
-
-    fn layout(
-        &mut self,
-        queue: &wgpu::Queue,
-        text: &str,
-        origin: [f32; 2],
-        px: f32,
-    ) -> Result<Vec<RectInstance>, RenderError> {
-        let baseline_y = origin[1] + self.raster.ascent(px);
-        let mut cursor_x = origin[0];
-        let mut instances = Vec::new();
-
-        for ch in text.chars() {
-            let glyph = self.atlas.glyph(queue, &self.raster, ch, px)?;
-
-            if glyph.size[0] > 0.0 && glyph.size[1] > 0.0 {
-                instances.push(RectInstance {
-                    pos: [cursor_x + glyph.bearing[0], baseline_y - glyph.bearing[1]],
-                    size: glyph.size,
-                    uv: glyph.uv,
-                    color: [0.9, 0.9, 0.9, 1.0],
-                });
-            }
-
-            cursor_x += glyph.advance;
-        }
-
-        Ok(instances)
-    }
-
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -234,13 +178,16 @@ impl Renderer {
 
         let pipeline = Self::build_pipeline(device, format, &globals_layout, &atlas_layout);
         let (quad_buffer, index_buffer) = Self::build_quad_buffers(device);
-        let instance_buffer = Self::build_instance_buffer(device);
 
         let raster = FontdueRasterizer::new(include_bytes!(
             "../assets/JetBrainsMonoNerdFont-Regular.ttf"
         ));
 
+        let instance_buffer =
+            Buffer::new(device, wgpu::BufferUsages::VERTEX, 256, "glyph_instances");
+
         let mut renderer = Self {
+            viewport: [width as f32, height as f32],
             globals_buffer,
             globals_bind_group,
 
@@ -250,23 +197,30 @@ impl Renderer {
             index_buffer,
             instance_buffer,
 
-            instance_count: 0,
+            instances: Vec::new(),
+            font_px: 32.0,
             atlas,
             atlas_bind_group,
             raster,
         };
 
-        renderer.set_text(queue, "Qalam test 123", [100.0, 100.0], 64.0)?;
+        renderer.prepare(device, queue, &["Qalam test 123"], 0.0)?;
         Ok(renderer)
     }
 
-    pub fn resize(&self, queue: &wgpu::Queue, width: u32, height: u32) {
+    pub fn resize(&mut self, queue: &wgpu::Queue, width: u32, height: u32) {
+        let viewport = [width as f32, height as f32];
         let updated_globals = Globals {
-            viewport: [width as f32, height as f32],
+            viewport,
             padding: [0.0, 0.0],
         };
 
+        self.viewport = viewport;
         queue.write_buffer(&self.globals_buffer, 0, updated_globals.as_bytes());
+    }
+
+    pub fn line_height(&self) -> f32 {
+        self.raster.line_metrics(self.font_px).line_height()
     }
 
     pub fn draw(&self, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
@@ -299,9 +253,53 @@ impl Renderer {
         pass.set_bind_group(1, &self.atlas_bind_group, &[]);
 
         pass.set_vertex_buffer(0, self.quad_buffer.slice(..));
-        pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+        pass.set_vertex_buffer(1, self.instance_buffer.slice());
 
         pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-        pass.draw_indexed(0..6, 0, 0..self.instance_count);
+        pass.draw_indexed(0..6, 0, 0..self.instance_buffer.len());
+    }
+
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        lines: &[&str],
+        scroll_y: f32,
+    ) -> Result<(), RenderError> {
+        self.instances.clear(); // keep allocation
+
+        let line_metrics = self.raster.line_metrics(self.font_px);
+        let line_height = line_metrics.line_height();
+        let viewport_h = self.viewport[1];
+
+        let first = (scroll_y / line_height).floor().max(0.0) as usize;
+        let last = (((scroll_y + viewport_h) / line_height).ceil() as usize).min(lines.len());
+
+        for (row, line) in lines.iter().enumerate().take(last).skip(first) {
+            let line_top = row as f32 * line_height - scroll_y;
+            let baseline = line_top + line_metrics.ascent;
+            let mut cursor_x = MARGIN_X;
+
+            for ch in line.chars() {
+                let glyph = self.atlas.glyph(queue, &self.raster, ch, self.font_px)?;
+
+                if glyph.size[0] > 0.0 && glyph.size[1] > 0.0 {
+                    self.instances.push(RectInstance {
+                        pos: [
+                            (cursor_x + glyph.bearing[0]).round(),
+                            (baseline - glyph.bearing[1]).round(),
+                        ],
+                        size: glyph.size,
+                        uv: glyph.uv,
+                        color: [0.9, 0.9, 0.9, 1.0],
+                    });
+                }
+
+                cursor_x += glyph.advance;
+            }
+        }
+
+        self.instance_buffer.upload(device, queue, &self.instances);
+        Ok(())
     }
 }

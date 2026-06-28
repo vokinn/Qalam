@@ -16,6 +16,8 @@ pub struct State {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
+    lines: Vec<String>,
+    scroll_y: f32,
 }
 
 impl State {
@@ -73,6 +75,10 @@ impl State {
 
         let renderer = Renderer::new(&device, &queue, config.format, size.width, size.height)?;
 
+        let lines = (0..200)
+            .map(|i| format!("{i:>3} uhh h uhuh uh uhuahuh uhau huh"))
+            .collect();
+
         Ok(Self {
             window,
             surface,
@@ -80,6 +86,8 @@ impl State {
             queue,
             config,
             renderer,
+            lines,
+            scroll_y: 0.0,
         })
     }
 
@@ -122,6 +130,10 @@ impl State {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("render encoder"),
             });
+
+        let line_refs = self.lines.iter().map(String::as_str).collect::<Vec<&str>>();
+        self.renderer
+            .prepare(&self.device, &self.queue, &line_refs, self.scroll_y)?;
 
         self.renderer.draw(&mut encoder, &view);
         self.queue.submit(std::iter::once(encoder.finish()));
@@ -197,6 +209,16 @@ impl ApplicationHandler for App {
                     },
                 ..
             } => state.handle_key(event_loop, code, key_state.is_pressed()),
+
+            WindowEvent::MouseWheel { delta, .. } => {
+                let dy = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, y) => y * 30.0,
+                    winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                };
+
+                state.scroll_y = (state.scroll_y - dy).max(0.0);
+                state.window.request_redraw();
+            }
 
             _ => {}
         }

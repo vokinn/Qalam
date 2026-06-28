@@ -8,9 +8,21 @@ pub struct RasterizedGlyph {
     pub bearing: [f32; 2],
 }
 
+pub struct LineMetrics {
+    pub ascent: f32,
+    pub descent: f32,
+    pub line_gap: f32,
+}
+
+impl LineMetrics {
+    pub fn line_height(&self) -> f32 {
+        self.ascent + self.descent + self.line_gap
+    }
+}
+
 pub trait GlyphRasterizer {
     fn rasterize(&self, ch: char, px: f32) -> RasterizedGlyph;
-    fn ascent(&self, px: f32) -> f32;
+    fn line_metrics(&self, px: f32) -> LineMetrics;
 }
 
 pub struct FontdueRasterizer {
@@ -42,10 +54,16 @@ impl GlyphRasterizer for FontdueRasterizer {
         }
     }
 
-    fn ascent(&self, px: f32) -> f32 {
-        self.font
+    fn line_metrics(&self, px: f32) -> LineMetrics {
+        let metrics = self
+            .font
             .horizontal_line_metrics(px)
-            .map(|m| m.ascent)
-            .unwrap_or(px)
+            .expect("font has horizontal metrics");
+
+        LineMetrics {
+            ascent: metrics.ascent,
+            descent: -metrics.descent,
+            line_gap: metrics.line_gap,
+        }
     }
 }
